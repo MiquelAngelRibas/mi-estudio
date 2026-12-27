@@ -1,23 +1,31 @@
-﻿# Publica los cambios de mi-biblioteca y sube mi-estudio a GitHub
-# Requisito: tener creado el repo vacío https://github.com/MiquelAngelRibas/mi-estudio
+﻿# Publica actualizaciones de mi-estudio a GitHub Pages (copiando el banco oficial AEF actualizado)
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "1/2 · Subiendo estanterías Estudios + filtro URL a mi-biblioteca..." -ForegroundColor Cyan
-Set-Location "G:\Mi unidad\Desarrollos\mi-biblioteca"
-git add index.html app.js
-git commit -m "feat(estudios): estanterías MB-820 y UNED AEF + filtro por URL (?estanteria=)"
+Set-Location "G:\Mi unidad\Desarrollos\mi-estudio"
+
+# 1. Copiar banco oficial de 290 preguntas reales UNED AEF
+New-Item -ItemType Directory -Force -Path ".\data" | Out-Null
+$aefSources = @(
+  "G:\Mi unidad\Estudios\Análisis\banco_preguntas_oficiales_aef.json",
+  "G:\Mi unidad\Estudios\Análisis \banco_preguntas_oficiales_aef.json"
+)
+$copied = $false
+foreach ($src in $aefSources) {
+  if (Test-Path $src) {
+    Copy-Item -Path $src -Destination ".\data\aef-banco.json" -Force
+    Write-Host "Banco oficial AEF copiado desde: $src" -ForegroundColor Green
+    $copied = $true
+    break
+  }
+}
+if (-not $copied) {
+  Write-Host "Aviso: no se encontró banco_preguntas_oficiales_aef.json" -ForegroundColor Yellow
+}
+
+# 2. Commit y push a GitHub Pages
+git add .
+git commit -m "feat(v2): diseño renovado + Exámenes Oficiales AEF (290) + Materiales NotebookLM"
 git push origin main
 
-Write-Host "2/2 · Publicando PWA mi-estudio..." -ForegroundColor Cyan
-Set-Location "G:\Mi unidad\Desarrollos\mi-estudio"
-if (-not (Test-Path ".git")) {
-  git init
-  git branch -M main
-  git remote add origin https://github.com/MiquelAngelRibas/mi-estudio.git
-}
-git add .
-git commit -m "feat: PWA mi-estudio v1 (UNED AEF + MB-820 20/11/2026 + Modo Android/Bigme E-Ink)"
-git push -u origin main
-
-Write-Host "Listo. Activa GitHub Pages en: https://github.com/MiquelAngelRibas/mi-estudio/settings/pages (Branch: main / root)" -ForegroundColor Green
+Write-Host "Publicado en https://miquelangelribas.github.io/mi-estudio/ (~30 s en refrescar)" -ForegroundColor Cyan

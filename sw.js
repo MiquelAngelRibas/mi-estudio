@@ -1,4 +1,4 @@
-const CACHE_NAME = "mi-estudio-v1";
+const CACHE_NAME = "mi-estudio-v2";
 const ASSETS = [
   "./",
   "./index.html",

@@ -10,9 +10,9 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <title>Mi Estudio · Planificador UNED & MB-820</title>
-  <link rel="stylesheet" href="./styles.css?v=20261227a" />
-  <script src="./config.js?v=20261227a"></script>
-  <script src="./seed-data.js?v=20261227a"></script>
+  <link rel="stylesheet" href="./styles.css?v=20261227b" />
+  <script src="./config.js?v=20261227b"></script>
+  <script src="./seed-data.js?v=20261227b"></script>
 </head>
 <body>
   <div class="container">
@@ -36,14 +36,14 @@
       </div>
     </header>
 
-    <!-- Aviso solo si faltan las tablas en Supabase -->
+    <!-- Aviso solo si faltan tablas en Supabase -->
     <div id="syncBanner" class="sync-banner hidden">
-      <div>
-        <strong>Modo local temporal:</strong> las tablas <code>estudios_*</code> aún no existen en tu Supabase. Ejecuta <code>supabase-schema.sql</code> una sola vez para sincronizar en la nube.
+      <div id="syncBannerText">
+        <strong>Falta actualizar tablas en Supabase:</strong> ejecuta <code>supabase-upgrade-v2.sql</code> en el SQL Editor para sincronizar exámenes y materiales en la nube.
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <a class="btn btn-sm btn-primary" href="https://supabase.com/dashboard/project/ocfsazmkorifqvhtnuoo/sql/new" target="_blank" rel="noopener">Abrir SQL Editor ↗</a>
-        <button class="btn btn-sm" onclick="reloadFromCloud()">Reintentar nube</button>
+        <button class="btn btn-sm" onclick="reloadFromCloud()">Reintentar</button>
       </div>
     </div>
 
@@ -56,8 +56,10 @@
     <!-- Pestañas escritorio -->
     <nav class="desktop-tabs">
       <button class="tab-btn active" data-tab="calendar" onclick="switchTab('calendar')">Calendario y Día</button>
+      <button class="tab-btn" data-tab="aef-exams" onclick="switchTab('aef-exams')">Exámenes AEF (290)</button>
+      <button class="tab-btn" data-tab="materials" onclick="switchTab('materials')">Materiales NotebookLM</button>
       <button class="tab-btn" data-tab="syllabus" onclick="switchTab('syllabus')">Temario y Bloques</button>
-      <button class="tab-btn" data-tab="exams" onclick="switchTab('exams')">Simulacros y Tests</button>
+      <button class="tab-btn" data-tab="exams" onclick="switchTab('exams')">Simulacros</button>
     </nav>
 
     <!-- VISTA 1: CALENDARIO + TARJETA DEL DÍA -->
@@ -79,13 +81,59 @@
           <div class="cal-grid" id="calGrid"></div>
         </div>
 
-        <div class="panel day-card-sticky" id="dayCardPanel">
-          <!-- Renderizado dinámicamente al clicar un día -->
-        </div>
+        <div class="panel day-card-sticky" id="dayCardPanel"></div>
       </div>
     </section>
 
-    <!-- VISTA 2: TEMARIO Y BLOQUES -->
+    <!-- VISTA 2: BANCO DE EXÁMENES OFICIALES UNED AEF (290 PREGUNTAS 1 A 1) -->
+    <section id="view-aef-exams" class="view-section hidden">
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Banco Oficial UNED AEF · Preguntas Reales por Tema</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a class="btn btn-sm" href="https://drive.google.com/drive/folders/1CDJT7zm7yt3F7S_JbsaQ49BCEM7jDglX" target="_blank" rel="noopener">Bigme PDFs (Drive) ↗</a>
+            <a class="btn btn-sm" href="https://notebooklm.google.com/notebook/899c250f-5373-4464-ae39-c4b3f90e6c82" target="_blank" rel="noopener">NotebookLM AEF ↗</a>
+          </div>
+        </div>
+
+        <div class="quiz-toolbar">
+          <select class="status-select" id="aefThemeFilter" onchange="onAefFilterChange()"></select>
+          <select class="status-select" id="aefStateFilter" onchange="onAefFilterChange()">
+            <option value="all">Todas las preguntas</option>
+            <option value="pendiente">Solo pendientes</option>
+            <option value="duda">Solo dudas / fricciones</option>
+            <option value="dominada">Solo dominadas</option>
+          </select>
+          <input class="field-in" id="aefSearch" type="text" placeholder="Buscar palabra clave..." oninput="onAefFilterChange()" style="flex:1;min-width:160px;" />
+        </div>
+
+        <div class="quiz-stats-bar" id="aefStatsBar"></div>
+        <div id="aefQuestionArea">Cargando banco oficial de preguntas UNED...</div>
+      </div>
+    </section>
+
+    <!-- VISTA 3: MATERIALES NOTEBOOKLM (AUDIOS, INFOGRAFÍAS, GRÁFICOS, PDFs) -->
+    <section id="view-materials" class="view-section hidden">
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Materiales NotebookLM · Audios, Infografías, Gráficos y PDFs</span>
+          <button class="btn btn-sm btn-primary" onclick="openMaterialModal()">+ Añadir material</button>
+        </div>
+
+        <div class="filter-pills" id="matTypePills">
+          <button class="fpill active" data-mtype="all" onclick="setMatType('all')">Todos</button>
+          <button class="fpill" data-mtype="audio" onclick="setMatType('audio')">Audios</button>
+          <button class="fpill" data-mtype="infografia" onclick="setMatType('infografia')">Infografías</button>
+          <button class="fpill" data-mtype="grafico" onclick="setMatType('grafico')">Gráficos</button>
+          <button class="fpill" data-mtype="pdf" onclick="setMatType('pdf')">PDFs / EPUBs</button>
+          <button class="fpill" data-mtype="enlace" onclick="setMatType('enlace')">Enlaces</button>
+        </div>
+
+        <div class="materials-grid" id="materialsGrid"></div>
+      </div>
+    </section>
+
+    <!-- VISTA 4: TEMARIO Y BLOQUES -->
     <section id="view-syllabus" class="view-section hidden">
       <div class="panel">
         <div class="panel-head">
@@ -96,12 +144,12 @@
       </div>
     </section>
 
-    <!-- VISTA 3: SIMULACROS Y TESTS -->
+    <!-- VISTA 5: SIMULACROS Y TESTS -->
     <section id="view-exams" class="view-section hidden">
       <div class="panel">
         <div class="panel-head">
           <span class="panel-title">Simulacros y Tests Oficiales</span>
-          <span style="font-size:12px;color:var(--text-muted);" id="examMetaHint">Sincronizado en Supabase</span>
+          <span style="font-size:12px;color:var(--text-muted);">Sincronizado en Supabase</span>
         </div>
         <div id="examsList"></div>
         <form class="exam-form" onsubmit="addExam(event)">
@@ -114,6 +162,9 @@
       </div>
     </section>
   </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden"></div>
 
   <!-- MODAL: NUEVO CURSO -->
   <div id="courseModal" class="overlay hidden" onclick="if(event.target===this) closeCourseModal()">
@@ -160,6 +211,57 @@
           <input class="field-in" style="width:100%" id="cShelf" placeholder="Ej: Català B1" />
         </div>
         <button class="btn btn-primary btn-block" type="submit">Guardar curso</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: AÑADIR MATERIAL NOTEBOOKLM -->
+  <div id="materialModal" class="overlay hidden" onclick="if(event.target===this) closeMaterialModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <strong style="font-size:16px;">Añadir material NotebookLM / Drive</strong>
+        <button class="btn btn-sm" onclick="closeMaterialModal()">Cerrar</button>
+      </div>
+      <form class="form-stack" onsubmit="saveMaterialForm(event)">
+        <div class="form-grid-2">
+          <div>
+            <label class="lbl" for="mCourse">Curso</label>
+            <select class="field-in" style="width:100%" id="mCourse" required></select>
+          </div>
+          <div>
+            <label class="lbl" for="mType">Tipo</label>
+            <select class="field-in" style="width:100%" id="mType" required>
+              <option value="audio">Audio (resumen NotebookLM)</option>
+              <option value="infografia">Infografía</option>
+              <option value="grafico">Gráfico / Esquema</option>
+              <option value="pdf">PDF / EPUB</option>
+              <option value="enlace">Enlace</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div>
+            <label class="lbl" for="mTema">Tema</label>
+            <input class="field-in" style="width:100%" id="mTema" placeholder="Ej: T02, T03 o General" value="T02" />
+          </div>
+          <div>
+            <label class="lbl" for="mOrder">Orden</label>
+            <input class="field-in" style="width:100%" id="mOrder" type="number" value="1" />
+          </div>
+        </div>
+        <div>
+          <label class="lbl" for="mTitle">Título</label>
+          <input class="field-in" style="width:100%" id="mTitle" placeholder="Ej: Resumen audio T02 · Principios Contables" required />
+        </div>
+        <div>
+          <label class="lbl" for="mUrl">Enlace de Google Drive o URL directa</label>
+          <input class="field-in" style="width:100%" id="mUrl" type="url" placeholder="https://drive.google.com/file/d/..." required />
+        </div>
+        <div>
+          <label class="lbl" for="mNotes">Notas breves</label>
+          <textarea class="field-in" style="width:100%;min-height:60px;" id="mNotes" placeholder="Opcional..."></textarea>
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Guardar material</button>
       </form>
     </div>
   </div>
@@ -217,10 +319,11 @@
   <!-- Barra inferior fija en móvil Android y Bigme -->
   <nav class="bottom-nav">
     <button class="bnav-btn active" data-tab="calendar" onclick="switchTab('calendar')">Calendario</button>
+    <button class="bnav-btn" data-tab="aef-exams" onclick="switchTab('aef-exams')">Exámenes</button>
+    <button class="bnav-btn" data-tab="materials" onclick="switchTab('materials')">Materiales</button>
     <button class="bnav-btn" data-tab="syllabus" onclick="switchTab('syllabus')">Temario</button>
-    <button class="bnav-btn" data-tab="exams" onclick="switchTab('exams')">Simulacros</button>
   </nav>
 
-  <script src="./app.js?v=20261227a"></script>
+  <script src="./app.js?v=20261227b"></script>
 </body>
 </html>
