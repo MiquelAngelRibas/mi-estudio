@@ -25,20 +25,24 @@ const AEF_THEME_NAMES = {
 
 let cloudMode = false;
 let v2CloudReady = false;
+let v3CloudReady = false;
 let data = {
   cursos: [],
   temas: [],
   sesiones: [],
   simulacros: [],
   dias_log: [],
-  preguntas_estado: {}, // { [hash]: { pregunta_hash, tema, estado, opcion_elegida, nota_friccion } }
-  recursos: []
+  preguntas_estado: {}, // { [hash]: { pregunta_hash, tema, estado, opcion_elegida, nota_friccion, respuesta_correcta, explicacion } }
+  recursos: [],
+  intentos_examen: []
 };
 
 let aefBank = [];
 let aefFiltered = [];
 let aefIndex = 0;
 let aefSelectedTheme = "2"; // Tema 02 activo por defecto
+let currentAttemptAnswers = {}; // { [hash]: 'A'|'B'|'C'|'D' }
+let activeReviewAttemptId = null;
 let matTypeFilter = "all";
 
 let activeCourseId = "all";
@@ -162,7 +166,8 @@ function loadLocalOrSeed() {
           simulacros: parsed.simulacros || [],
           dias_log: parsed.dias_log || [],
           preguntas_estado: parsed.preguntas_estado || {},
-          recursos: parsed.recursos || []
+          recursos: parsed.recursos || [],
+          intentos_examen: parsed.intentos_examen || []
         };
         return;
       }
@@ -172,7 +177,8 @@ function loadLocalOrSeed() {
   data = {
     ...seed,
     preguntas_estado: {},
-    recursos: defaultRecursos()
+    recursos: defaultRecursos(),
+    intentos_examen: []
   };
 }
 
@@ -241,12 +247,26 @@ async function loadData() {
       data.preguntas_estado = {};
       for (const row of (qRows || [])) data.preguntas_estado[row.pregunta_hash] = row;
       data.recursos = rRows?.length ? rRows : defaultRecursos();
-      banner.classList.add("hidden");
-      statusEl.textContent = `Sincronizado en Supabase · ${data.cursos.length} cursos`;
+
+      // Intentar cargar tabla v3 (intentos de examen y evolución)
+      try {
+        const iRows = await sbFetch("/rest/v1/estudios_intentos_examen?select=*&order=fecha.desc,id.desc&limit=200");
+        v3CloudReady = true;
+        data.intentos_examen = iRows || [];
+        banner.classList.add("hidden");
+        statusEl.textContent = `Sincronizado en Supabase · ${data.cursos.length} cursos`;
+      } catch (_) {
+        v3CloudReady = false;
+        loadV3LocalOnly();
+        bannerText.innerHTML = `<strong>Actualización v3 pendiente en Supabase:</strong> ejecuta <code>supabase-upgrade-v3.sql</code> una sola vez para guardar tus intentos de examen, evolución y claves editables en la nube.`;
+        banner.classList.remove("hidden");
+        statusEl.textContent = `Supabase v2 activo · ${data.cursos.length} cursos`;
+      }
     } catch (_) {
       v2CloudReady = false;
+      v3CloudReady = false;
       loadV2LocalOnly();
-      bannerText.innerHTML = `<strong>Actualización v2 pendiente en Supabase:</strong> ejecuta <code>supabase-upgrade-v2.sql</code> una sola vez para sincronizar tus exámenes AEF y materiales NotebookLM.`;
+      bannerText.innerHTML = `<strong>Actualización v2/v3 pendiente en Supabase:</strong> ejecuta <code>supabase-upgrade-v2.sql</code> y <code>supabase-upgrade-v3.sql</code> para sincronizar exámenes, evolución y materiales.`;
       banner.classList.remove("hidden");
       statusEl.textContent = `Supabase v1 activo · ${data.cursos.length} cursos`;
     }
@@ -271,11 +291,25 @@ function loadV2LocalOnly() {
       const parsed = JSON.parse(raw);
       data.preguntas_estado = parsed.preguntas_estado || {};
       data.recursos = parsed.recursos?.length ? parsed.recursos : defaultRecursos();
+      data.intentos_examen = parsed.intentos_examen || [];
       return;
     }
   } catch (_) {}
   data.preguntas_estado = {};
   data.recursos = defaultRecursos();
+  data.intentos_examen = [];
+}
+
+function loadV3LocalOnly() {
+  try {
+    const raw = localStorage.getItem(LOCAL_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      data.intentos_examen = parsed.intentos_examen || [];
+      return;
+    }
+  } catch (_) {}
+  data.intentos_examen = [];
 }
 
 function reloadFromCloud() {
@@ -708,14 +742,17 @@ function buildAefThemeSelect() {
 function onAefFilterChange() {
   aefSelectedTheme = document.getElementById("aefThemeFilter")?.value || "all";
   aefIndex = 0;
+  activeReviewAttemptId = null;
+  document.getElementById("aefReviewArea")?.classList.add("hidden");
   applyAefFilters();
 }
 
 function applyAefFilters() {
   const stateFilter = document.getElementById("aefStateFilter")?.value || "all";
+  const batchSize = document.getElementById("aefBatchSize")?.value || "all";
   const query = (document.getElementById("aefSearch")?.value || "").toLowerCase().trim();
 
-  aefFiltered = aefBank.filter((q) => {
+  let list = aefBank.filter((q) => {
     if (aefSelectedTheme !== "all" && String(q.theme) !== aefSelectedTheme) return false;
     const st = data.preguntas_estado[q.hash]?.estado || "pendiente";
     if (stateFilter !== "all" && st !== stateFilter) return false;
@@ -726,8 +763,31 @@ function applyAefFilters() {
     return true;
   });
 
+  if (batchSize !== "all") {
+    const n = parseInt(batchSize, 10);
+    if (!isNaN(n) && n > 0) list = list.slice(0, n);
+  }
+
+  aefFiltered = list;
   if (aefIndex >= aefFiltered.length) aefIndex = 0;
   renderAefQuestion();
+  renderAefHistory();
+}
+
+function updateAttemptProgressBar() {
+  const el = document.getElementById("aefAttemptProgress");
+  if (!el) return;
+  const answered = aefFiltered.filter((q) => !!currentAttemptAnswers[q.hash]).length;
+  el.textContent = `Intento actual: ${answered} / ${aefFiltered.length} contestadas`;
+}
+
+function startNewAefAttempt() {
+  currentAttemptAnswers = {};
+  activeReviewAttemptId = null;
+  aefIndex = 0;
+  document.getElementById("aefReviewArea")?.classList.add("hidden");
+  renderAefQuestion();
+  showToast("Nuevo intento listo (respuestas limpiadas) ✓");
 }
 
 function renderAefQuestion() {
@@ -735,20 +795,21 @@ function renderAefQuestion() {
   const area = document.getElementById("aefQuestionArea");
   if (!area) return;
 
-  // Estadísticas del tema filtrado
+  updateAttemptProgressBar();
+
   const scope = aefSelectedTheme === "all"
     ? aefBank
     : aefBank.filter((q) => String(q.theme) === aefSelectedTheme);
   const domCount = scope.filter((q) => data.preguntas_estado[q.hash]?.estado === "dominada").length;
   const dudaCount = scope.filter((q) => data.preguntas_estado[q.hash]?.estado === "duda").length;
-  const pendCount = scope.length - domCount - dudaCount;
+  const keyedCount = scope.filter((q) => !!data.preguntas_estado[q.hash]?.respuesta_correcta).length;
 
   if (statsBar) {
     statsBar.innerHTML = `
-      <span class="qstat">Total filtro: ${aefFiltered.length} / ${scope.length}</span>
+      <span class="qstat">Tanda: ${aefFiltered.length} / ${scope.length}</span>
       <span class="qstat ok">Dominadas: ${domCount}</span>
-      <span class="qstat warn">Dudas / Fricciones: ${dudaCount}</span>
-      <span class="qstat">Pendientes: ${pendCount}</span>
+      <span class="qstat warn">Dudas: ${dudaCount}</span>
+      <span class="qstat">Con clave: ${keyedCount}/${scope.length}</span>
     `;
   }
 
@@ -758,15 +819,15 @@ function renderAefQuestion() {
   }
 
   const q = aefFiltered[aefIndex];
-  const saved = data.preguntas_estado[q.hash] || { estado: "pendiente", opcion_elegida: "", nota_friccion: "" };
+  const saved = data.preguntas_estado[q.hash] || { estado: "pendiente", opcion_elegida: "", nota_friccion: "", respuesta_correcta: "" };
+  const chosen = currentAttemptAnswers[q.hash] || "";
   const opts = q.options || {};
 
-  // Actualizar contexto en vivo silenciosamente en Supabase
   syncLiveContextToAntigravity({
     curso_id: "uned-aef",
     tema_codigo: `T${String(q.theme).padStart(2, "0")}`,
     pregunta_hash: q.hash,
-    pregunta_resumen: `[${q.source_exam} · P${q.original_q_num}] ${q.statement.slice(0, 140)}`
+    pregunta_resumen: `[${q.source_exam} · P${q.original_q_num}] Elegida: ${chosen || "blanco"} | Clave: ${saved.respuesta_correcta || "sin clave"} | ${q.statement.slice(0, 120)}`
   });
 
   area.innerHTML = `
@@ -780,7 +841,7 @@ function renderAefQuestion() {
 
       <div class="options-list">
         ${["A", "B", "C", "D"].filter((k) => opts[k]).map((k) => `
-          <button class="opt-btn ${saved.opcion_elegida === k ? "selected" : ""}" onclick="selectAefOption('${escapeHtml(q.hash)}', ${q.theme}, '${k}')">
+          <button class="opt-btn ${chosen === k ? "selected" : ""}" onclick="selectAefOption('${escapeHtml(q.hash)}', ${q.theme}, '${k}')">
             <span class="opt-letter">${k}</span>
             <span>${escapeHtml(opts[k])}</span>
           </button>
@@ -791,14 +852,21 @@ function renderAefQuestion() {
         <div class="question-nav">
           <button class="btn btn-sm" onclick="moveAefQuestion(-1)" ${aefIndex === 0 ? "disabled" : ""}>‹ Anterior</button>
           <button class="btn btn-sm" onclick="moveAefQuestion(1)" ${aefIndex >= aefFiltered.length - 1 ? "disabled" : ""}>Siguiente ›</button>
+          ${chosen ? `<button class="btn btn-sm" onclick="selectAefOption('${escapeHtml(q.hash)}', ${q.theme}, '${chosen}')">Dejar en blanco</button>` : ""}
         </div>
 
-        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+          <label style="font-size:12px;font-weight:750;color:var(--text-muted);">Clave:</label>
+          <select class="status-select" title="Respuesta correcta oficial (editable en cualquier momento)"
+                  onchange="updateCorrectKey('${escapeHtml(q.hash)}', ${q.theme}, this.value)">
+            <option value="" ${!saved.respuesta_correcta ? "selected" : ""}>Sin clave</option>
+            ${["A", "B", "C", "D"].map((k) => `<option value="${k}" ${saved.respuesta_correcta === k ? "selected" : ""}>Correcta: ${k}</option>`).join("")}
+          </select>
           <button class="btn btn-sm ${saved.estado === "dominada" ? "btn-green" : ""}" onclick="setAefQuestionState('${escapeHtml(q.hash)}', ${q.theme}, '${saved.estado === "dominada" ? "pendiente" : "dominada"}')">
-            ${saved.estado === "dominada" ? "Dominada ✓" : "Marcar dominada"}
+            ${saved.estado === "dominada" ? "Dominada ✓" : "Dominada"}
           </button>
           <button class="btn btn-sm ${saved.estado === "duda" ? "btn-amber" : ""}" onclick="setAefQuestionState('${escapeHtml(q.hash)}', ${q.theme}, '${saved.estado === "duda" ? "pendiente" : "duda"}')">
-            ${saved.estado === "duda" ? "En Dudas !" : "Guardar duda"}
+            ${saved.estado === "duda" ? "En Dudas !" : "Duda"}
           </button>
           <button class="btn btn-sm btn-violet" onclick="sendCurrentQuestionToAntigravity()">
             Ver con Antigravity
@@ -831,28 +899,45 @@ async function upsertAefQuestionState(hash, tema, patch) {
     tema,
     estado: "pendiente",
     opcion_elegida: "",
-    nota_friccion: ""
+    nota_friccion: "",
+    respuesta_correcta: "",
+    explicacion: ""
   };
   const updated = { ...cur, ...patch, tema };
   data.preguntas_estado[hash] = updated;
   saveLocalCache();
-  renderAefQuestion();
 
   if (v2CloudReady) {
+    const body = v3CloudReady ? updated : {
+      pregunta_hash: updated.pregunta_hash,
+      curso_id: updated.curso_id,
+      tema: updated.tema,
+      estado: updated.estado,
+      opcion_elegida: updated.opcion_elegida,
+      nota_friccion: updated.nota_friccion
+    };
     sbFetch("/rest/v1/estudios_preguntas_estado?on_conflict=pregunta_hash", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates" },
-      body: JSON.stringify(updated)
+      body: JSON.stringify(body)
     }).catch(console.error);
   }
 }
 
 function selectAefOption(hash, tema, letter) {
-  upsertAefQuestionState(hash, tema, { opcion_elegida: letter });
+  if (currentAttemptAnswers[hash] === letter) {
+    delete currentAttemptAnswers[hash];
+    upsertAefQuestionState(hash, tema, { opcion_elegida: "" });
+  } else {
+    currentAttemptAnswers[hash] = letter;
+    upsertAefQuestionState(hash, tema, { opcion_elegida: letter });
+  }
+  renderAefQuestion();
 }
 
 function setAefQuestionState(hash, tema, estado) {
   upsertAefQuestionState(hash, tema, { estado });
+  renderAefQuestion();
 }
 
 function saveAefFrictionNote(hash, tema, nota) {
@@ -860,16 +945,274 @@ function saveAefFrictionNote(hash, tema, nota) {
   showToast("Fricción guardada ✓");
 }
 
+function scoreRespuestas(respuestas) {
+  let aciertos = 0, fallos = 0, en_blanco = 0, sin_clave = 0;
+  const updated = respuestas.map((r) => {
+    const key = data.preguntas_estado[r.hash]?.respuesta_correcta || r.correcta || "";
+    let resultado = "blank";
+    if (!r.elegida) {
+      en_blanco++;
+      resultado = "blank";
+    } else if (!key) {
+      sin_clave++;
+      resultado = "pending";
+    } else if (r.elegida === key) {
+      aciertos++;
+      resultado = "ok";
+    } else {
+      fallos++;
+      resultado = "fail";
+    }
+    return { ...r, correcta: key, resultado };
+  });
+
+  // Fórmula oficial UNED (4 opciones: fallo resta 1/3) sobre preguntas evaluables (total - sin_clave)
+  const evaluables = updated.length - sin_clave;
+  let nota_10 = null;
+  if (evaluables > 0 && (aciertos + fallos) > 0) {
+    nota_10 = Math.max(0, Math.round(((aciertos - fallos / 3) / evaluables) * 1000) / 100);
+  } else if (evaluables > 0 && sin_clave === 0) {
+    nota_10 = 0;
+  }
+
+  return { updated, aciertos, fallos, en_blanco, sin_clave, nota_10 };
+}
+
+async function updateCorrectKey(hash, tema, newKey, attemptId = null) {
+  await upsertAefQuestionState(hash, tema, { respuesta_correcta: newKey });
+  showToast(newKey ? `Clave oficial actualizada a ${newKey} ✓` : "Clave oficial borrada");
+
+  // Si hay un intento abierto (o se pasó attemptId), recalcular su nota al instante
+  const targetId = attemptId || activeReviewAttemptId;
+  if (targetId) {
+    const att = data.intentos_examen.find((a) => String(a.id) === String(targetId));
+    if (att) {
+      const calc = scoreRespuestas(att.respuestas || []);
+      Object.assign(att, {
+        respuestas: calc.updated,
+        aciertos: calc.aciertos,
+        fallos: calc.fallos,
+        en_blanco: calc.en_blanco,
+        sin_clave: calc.sin_clave,
+        nota_10: calc.nota_10
+      });
+      saveLocalCache();
+      renderAefReview(att.id);
+      renderAefHistory();
+
+      if (v3CloudReady && att.id > 0) {
+        sbFetch(`/rest/v1/estudios_intentos_examen?id=eq.${att.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            respuestas: att.respuestas,
+            aciertos: att.aciertos,
+            fallos: att.fallos,
+            en_blanco: att.en_blanco,
+            sin_clave: att.sin_clave,
+            nota_10: att.nota_10
+          })
+        }).catch(console.error);
+      }
+    }
+  }
+  renderAefQuestion();
+}
+
+async function evaluateAndSaveAefAttempt() {
+  if (!aefFiltered.length) return;
+  const temaNum = aefSelectedTheme === "all" ? 0 : parseInt(aefSelectedTheme, 10);
+  const existingForTema = data.intentos_examen.filter((a) => Number(a.tema) === temaNum).length;
+
+  const rawRespuestas = aefFiltered.map((q, idx) => ({
+    idx: idx + 1,
+    hash: q.hash,
+    tema: q.theme,
+    num: q.original_q_num,
+    source_exam: q.source_exam,
+    statement: q.statement,
+    elegida: currentAttemptAnswers[q.hash] || "",
+    correcta: data.preguntas_estado[q.hash]?.respuesta_correcta || ""
+  }));
+
+  const calc = scoreRespuestas(rawRespuestas);
+  const themeLabel = temaNum ? `T${String(temaNum).padStart(2, "0")}` : "Global";
+  const row = {
+    curso_id: "uned-aef",
+    tema: temaNum,
+    titulo: `${themeLabel} · Intento #${existingForTema + 1} (${aefFiltered.length} preg.)`,
+    fecha: new Date().toISOString(),
+    total_preguntas: aefFiltered.length,
+    aciertos: calc.aciertos,
+    fallos: calc.fallos,
+    en_blanco: calc.en_blanco,
+    sin_clave: calc.sin_clave,
+    nota_10: calc.nota_10,
+    respuestas: calc.updated,
+    notas: ""
+  };
+
+  let savedRow = { id: Date.now(), ...row };
+  if (v3CloudReady) {
+    try {
+      const inserted = await sbFetch("/rest/v1/estudios_intentos_examen", {
+        method: "POST",
+        headers: { Prefer: "return=representation" },
+        body: JSON.stringify(row)
+      });
+      if (Array.isArray(inserted) && inserted[0]) savedRow = inserted[0];
+    } catch (err) {
+      console.error("Error guardando intento:", err);
+    }
+  }
+
+  data.intentos_examen.unshift(savedRow);
+  saveLocalCache();
+  activeReviewAttemptId = savedRow.id;
+  renderAefReview(savedRow.id);
+  renderAefHistory();
+  showToast("Intento evaluado y guardado ✓");
+}
+
+function renderAefReview(attemptId) {
+  const box = document.getElementById("aefReviewArea");
+  if (!box) return;
+  const att = data.intentos_examen.find((a) => String(a.id) === String(attemptId));
+  if (!att) {
+    box.classList.add("hidden");
+    return;
+  }
+
+  activeReviewAttemptId = att.id;
+  const gradeText = att.nota_10 !== null && att.nota_10 !== undefined
+    ? `${Number(att.nota_10).toFixed(2)} / 10`
+    : "Pendiente de claves";
+  const isPass = att.nota_10 !== null && Number(att.nota_10) >= 5;
+  const dtStr = new Date(att.fecha).toLocaleString("es-ES", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
+  const rowsHtml = (att.respuestas || []).map((r) => {
+    const stMap = {
+      ok: "✓ Acierto",
+      fail: "✗ Fallo (-0,33)",
+      blank: "— En blanco",
+      pending: "? Sin clave todavía"
+    };
+    return `
+      <div class="review-row ${r.resultado}">
+        <div class="review-row-head">
+          <span>#${r.idx} · ${escapeHtml(r.source_exam)} (P${escapeHtml(r.num)})</span>
+          <span>${stMap[r.resultado] || r.resultado}</span>
+        </div>
+        <div class="review-row-stmt">${escapeHtml(r.statement)}</div>
+        <div class="review-key-bar">
+          <span>Tu respuesta: <strong>${r.elegida || "En blanco"}</strong> · Clave oficial: <strong>${r.correcta || "Sin asignar"}</strong></span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <label style="font-weight:700;">Corregir clave:</label>
+            <select class="status-select" onchange="updateCorrectKey('${escapeHtml(r.hash)}', ${r.tema || att.tema || 0}, this.value, '${att.id}')">
+              <option value="" ${!r.correcta ? "selected" : ""}>Sin clave</option>
+              ${["A", "B", "C", "D"].map((k) => `<option value="${k}" ${r.correcta === k ? "selected" : ""}>${k}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  box.innerHTML = `
+    <div class="review-card">
+      <div class="review-score-hero">
+        <div>
+          <div style="font-size:12px;font-weight:800;text-transform:uppercase;color:var(--text-muted);">${escapeHtml(att.titulo)} · ${escapeHtml(dtStr)}</div>
+          <div class="review-big-grade" style="color:${att.nota_10 === null ? "var(--text)" : (isPass ? "var(--green)" : "var(--red)")};">${escapeHtml(gradeText)}</div>
+          <div style="font-size:12.5px;color:var(--text-muted);margin-top:2px;">
+            ✓ ${att.aciertos} aciertos · ✗ ${att.fallos} fallos · — ${att.en_blanco} en blanco · ? ${att.sin_clave} sin clave
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button class="btn btn-sm btn-violet" onclick="shareAttemptWithAntigravity('${att.id}')">Compartir con Antigravity</button>
+          <button class="btn btn-sm" onclick="closeAefReview()">Cerrar revisión</button>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">
+        Si al revisarlo con Antigravity cambias cualquier <strong>Clave oficial</strong>, la nota de este intento se recalcula y guarda al instante.
+      </div>
+      ${rowsHtml}
+    </div>
+  `;
+  box.classList.remove("hidden");
+  box.scrollIntoView({ behavior: document.documentElement.getAttribute("data-mode") === "eink" ? "auto" : "smooth", block: "start" });
+}
+
+function closeAefReview() {
+  activeReviewAttemptId = null;
+  document.getElementById("aefReviewArea")?.classList.add("hidden");
+}
+
+function renderAefHistory() {
+  const area = document.getElementById("aefHistoryArea");
+  if (!area) return;
+  const temaNum = aefSelectedTheme === "all" ? null : parseInt(aefSelectedTheme, 10);
+  const items = (data.intentos_examen || []).filter((a) => temaNum === null || Number(a.tema) === temaNum);
+
+  if (!items.length) {
+    area.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);">Aún no hay intentos guardados para este tema. Contesta preguntas y pulsa <strong>Evaluar y guardar intento</strong> para registrar tu evolución.</div>`;
+    return;
+  }
+
+  area.innerHTML = `
+    <div class="panel-head" style="margin-bottom:10px;">
+      <span class="panel-title">Evolución de intentos (${items.length}) · Clic para revisar o corregir claves</span>
+    </div>
+    ${items.map((a) => {
+      const dt = new Date(a.fecha).toLocaleDateString("es-ES", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+      const hasGrade = a.nota_10 !== null && a.nota_10 !== undefined;
+      const gradeLabel = hasGrade ? `${Number(a.nota_10).toFixed(2)} / 10` : `${a.sin_clave} sin clave`;
+      const cls = hasGrade ? (Number(a.nota_10) >= 5 ? "pass" : "fail") : "";
+      return `
+        <div class="history-row" onclick="renderAefReview('${a.id}')">
+          <div>
+            <strong>${escapeHtml(a.titulo)}</strong>
+            <span style="font-size:12px;color:var(--text-muted);margin-left:8px;">${escapeHtml(dt)}</span>
+            <div style="font-size:12px;color:var(--text-muted);">✓ ${a.aciertos} · ✗ ${a.fallos} · — ${a.en_blanco} · ? ${a.sin_clave}</div>
+          </div>
+          <span class="grade-chip ${cls}">${escapeHtml(gradeLabel)}</span>
+        </div>
+      `;
+    }).join("")}
+  `;
+}
+
+function shareAttemptWithAntigravity(attemptId) {
+  const att = data.intentos_examen.find((a) => String(a.id) === String(attemptId));
+  if (!att) return;
+  const lines = [
+    `Revisión de intento UNED AEF (${att.titulo})`,
+    `Nota actual: ${att.nota_10 !== null ? Number(att.nota_10).toFixed(2) + "/10" : "Sin claves aún"} | Aciertos: ${att.aciertos} | Fallos: ${att.fallos} | Blanco: ${att.en_blanco} | Sin clave: ${att.sin_clave}`,
+    ""
+  ];
+  for (const r of (att.respuestas || [])) {
+    if (!r.elegida && r.resultado === "blank") continue;
+    lines.push(`- P${r.idx} [${r.source_exam} P${r.num}] Elegida: ${r.elegida} | Clave: ${r.correcta || "?"} | Estado: ${r.resultado} | ${r.statement.slice(0, 110)}...`);
+  }
+  const text = lines.join("\n");
+  syncLiveContextToAntigravity({
+    curso_id: "uned-aef",
+    tema_codigo: att.tema ? `T${String(att.tema).padStart(2, "0")}` : "Global",
+    pregunta_hash: `intento-${att.id}`,
+    pregunta_resumen: text.slice(0, 1500)
+  }, text);
+}
+
 function sendCurrentQuestionToAntigravity() {
   const q = aefFiltered[aefIndex];
   if (!q) return;
   const saved = data.preguntas_estado[q.hash] || {};
-  const prompt = `Vamos a resolver en modo socrático (uned-aef-tutor) esta pregunta oficial de UNED AEF que tengo abierta en mi-estudio:\n- Tema: T${String(q.theme).padStart(2, "0")}\n- Examen: ${q.source_exam} (P${q.original_q_num})\n- Mi opción marcada: ${saved.opcion_elegida || "ninguna todavía"}\n- Enunciado: ${q.statement}`;
+  const chosen = currentAttemptAnswers[q.hash] || saved.opcion_elegida || "ninguna todavía";
+  const prompt = `Vamos a resolver en modo socrático (uned-aef-tutor) esta pregunta oficial de UNED AEF que tengo abierta en mi-estudio:\n- Tema: T${String(q.theme).padStart(2, "0")}\n- Examen: ${q.source_exam} (P${q.original_q_num})\n- Mi opción marcada: ${chosen}\n- Clave actual: ${saved.respuesta_correcta || "sin asignar"}\n- Enunciado: ${q.statement}`;
   syncLiveContextToAntigravity({
     curso_id: "uned-aef",
     tema_codigo: `T${String(q.theme).padStart(2, "0")}`,
     pregunta_hash: q.hash,
-    pregunta_resumen: `[${q.source_exam} · P${q.original_q_num}] ${q.statement.slice(0, 140)}`
+    pregunta_resumen: `[${q.source_exam} · P${q.original_q_num}] Elegida: ${chosen} | ${q.statement.slice(0, 140)}`
   }, prompt);
 }
 

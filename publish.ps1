@@ -25,7 +25,7 @@ if (-not $copied) {
 
 # 2. Commit y push a GitHub Pages
 git add .
-git commit -m "feat(v2): diseño renovado + Exámenes Oficiales AEF (290) + Materiales NotebookLM"
+git commit -m "feat(v3): intentos de examen UNED, evaluación sobre 10, claves editables y evolución"
 git push origin main
 
 Write-Host "Publicado en https://miquelangelribas.github.io/mi-estudio/ (~30 s en refrescar)" -ForegroundColor Cyan

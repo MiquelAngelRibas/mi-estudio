@@ -10,9 +10,9 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <title>Mi Estudio · Planificador UNED & MB-820</title>
-  <link rel="stylesheet" href="./styles.css?v=20261227b" />
-  <script src="./config.js?v=20261227b"></script>
-  <script src="./seed-data.js?v=20261227b"></script>
+  <link rel="stylesheet" href="./styles.css?v=20261229a" />
+  <script src="./config.js?v=20261229a"></script>
+  <script src="./seed-data.js?v=20261229a"></script>
 </head>
 <body>
   <div class="container">
@@ -98,17 +98,34 @@
 
         <div class="quiz-toolbar">
           <select class="status-select" id="aefThemeFilter" onchange="onAefFilterChange()"></select>
+          <select class="status-select" id="aefBatchSize" onchange="onAefFilterChange()" title="Número de preguntas del intento">
+            <option value="10">Tanda de 10 preg.</option>
+            <option value="20">Tanda de 20 preg.</option>
+            <option value="all" selected>Todas las del filtro</option>
+          </select>
           <select class="status-select" id="aefStateFilter" onchange="onAefFilterChange()">
             <option value="all">Todas las preguntas</option>
             <option value="pendiente">Solo pendientes</option>
             <option value="duda">Solo dudas / fricciones</option>
             <option value="dominada">Solo dominadas</option>
           </select>
-          <input class="field-in" id="aefSearch" type="text" placeholder="Buscar palabra clave..." oninput="onAefFilterChange()" style="flex:1;min-width:160px;" />
+          <input class="field-in" id="aefSearch" type="text" placeholder="Buscar palabra clave..." oninput="onAefFilterChange()" style="flex:1;min-width:140px;" />
+        </div>
+
+        <div class="attempt-bar" id="aefAttemptBar">
+          <div id="aefAttemptProgress" style="font-size:13px;font-weight:750;">Intento actual: 0 contestadas</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button class="btn btn-sm" onclick="startNewAefAttempt()">Reiniciar intento</button>
+            <button class="btn btn-sm btn-primary" onclick="evaluateAndSaveAefAttempt()">Evaluar y guardar intento</button>
+          </div>
         </div>
 
         <div class="quiz-stats-bar" id="aefStatsBar"></div>
+        <div id="aefReviewArea" class="hidden" style="margin-bottom:16px;"></div>
         <div id="aefQuestionArea">Cargando banco oficial de preguntas UNED...</div>
+
+        <!-- Evolución de intentos del tema -->
+        <div class="attempts-history" id="aefHistoryArea"></div>
       </div>
     </section>
 
@@ -324,6 +341,6 @@
     <button class="bnav-btn" data-tab="syllabus" onclick="switchTab('syllabus')">Temario</button>
   </nav>
 
-  <script src="./app.js?v=20261227b"></script>
+  <script src="./app.js?v=20261229a"></script>
 </body>
 </html>
